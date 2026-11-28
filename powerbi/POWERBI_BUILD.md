@@ -1,111 +1,119 @@
-# Power BI — build sheet (model, pages, what-if, publishing)
+# Power BI Desktop Build & Investigator Triage Guide
 
-> **Windows-only tool, honest warning.** Power BI Desktop does not run on Linux.
-> Three ways to still deliver it (pick one, all work):
-> 1. **Best:** open the CSVs from `data/gold/` on any Windows PC/laptop, build the
->    `.pbix` there, save it in the shared Drive folder.
-> 2. **Virtual machine:** VirtualBox + Windows 11 ISO on this laptop (32 GB RAM is
->    more than enough — give the VM 8 GB), install Power BI Desktop inside.
-> 3. **Power BI Service only:** publish nothing, and present from the browser
->    version after uploading the CSVs to OneDrive — limited, but acceptable if
->    you explain the constraint in the report.
->
-> Everything below is done once, on a Windows machine, in **Power BI Desktop**
-> (free download, no licence needed to build a `.pbix`).
+This specification defines the **HealthFraud** Power BI semantic model, star-schema relationships, What-If threshold parameter, four analytical report pages, and visual accessibility standards consuming the Gold CSV exports in `data/gold/`.
+
+> **Platform note:** Power BI Desktop runs natively on Windows (matching the host workspace at `data\gold\`). On Linux or macOS workstations, build the `.pbix` inside a Windows VM or upload the Gold CSVs to Power BI Service.
 
 ---
 
-## 1. Import the five tables
+## 1. Data Ingestion (`data/gold/*.csv`)
 
-`Home > Get data > Text/CSV`, then for each file in `data/gold/`:
+Load the following nine CSV tables via **Home > Get data > Text/CSV** (`UTF-8`, comma-delimited, promote first row as headers):
 
-| File | Table name in the model | Role |
+| CSV File (`data/gold/`) | Power BI Table Name | Grain & Source |
 |---|---|---|
-| `fact_claims.csv` | `Fact Claims` | fact, ~558 k rows |
-| `dim_provider.csv` | `Dim Provider` | dimension, 5 410 rows (labelled) |
-| `dim_beneficiary.csv` | `Dim Beneficiary` | dimension, 138 556 rows |
-| `dim_date.csv` | `Dim Date` | dimension, ~730 rows |
-| `fact_provider_features.csv` | `Provider Features` | ML feature table, 1 row/provider |
-| `fact_provider_risk.csv` *(from the ML run)* | `Provider Risk` | score + risk band |
+| `fact_claims.csv` | `Fact Claims` | 693,603 rows, 13 columns (`Inpatient` + `Outpatient` across Train & Test, Hive `gold.fact_claims`) |
+| `dim_provider.csv` | `Dim Provider` | 6,763 rows, 7 columns (`is_fraud`: `1` = 506 Fraud, `0` = 4,904 Legit, `-1` = 1,353 Unlabelled, Hive `gold.dim_provider`) |
+| `dim_beneficiary.csv` | `Dim Beneficiary` | 148,072 rows, 25 columns (deduplicated Train + Test beneficiaries, Hive `gold.dim_beneficiary`) |
+| `dim_date.csv` | `Dim Date` | 399 rows, 9 columns (distinct claim start dates `2008-11-27` to `2009-12-31`, Hive `gold.dim_date`) |
+| `fact_provider_features.csv` | `Provider Features` | 6,763 rows, 21 columns (`provider` + 20 SQL aggregates, Hive `gold.fact_provider_features`) |
+| `fact_provider_risk.csv` | `Provider Risk` | 5,410 Train providers with 21 features, `fraud_score`, `fraud_flag`, `money_at_stake`, `split` (ML classification) |
+| `fact_los_predictions.csv` | `Fact LOS Predictions` | 6,072 held-out Medicare inpatient test stays with `actual_los` and `predicted_los` (ML regression) |
+| `dim_beneficiary_clusters.csv` | `Dim Beneficiary Clusters` | 138,556 Train beneficiaries with K-Means `cluster` assignment (ML clustering) |
+| `dim_cluster_profiles.csv` | `Cluster Profiles` | 3 cluster summary profiles with mean spend and chronic disease prevalences (ML clustering) |
 
-In Power Query, before loading:
-- set `claim_start`, `first_claim_date`, `last_claim_date`, `dob`, `death_date` to **Date**;
-- set `reimbursed`, `deductible_paid`, `total_reimbursed` to **Fixed decimal number**;
-- rename `is_fraud` to `Fraud Label` and add a column `Fraud Status`:
-  `if [Fraud Label] = 1 then "Fraud" else if [Fraud Label] = 0 then "Legit" else "Unlabelled"`.
+> `dim_provider_ml.csv` (5,410 rows, 23 columns) contains the raw ML training matrix and is already superseded in Power BI by `fact_provider_risk.csv`.
 
-## 2. Relationships (Model view — this *is* the star schema)
+### 1.1 Power Query Type Enforcement
 
-| From | To | Cardinality | Direction |
+Before applying queries (`Transform Data`), verify data types explicitly:
+
+- **Date:** `'Fact Claims'[claim_start]`, `'Dim Provider'[first_claim_date]`, `'Dim Provider'[last_claim_date]`, `'Dim Beneficiary'[dob]`, `'Dim Beneficiary'[death_date]`, `'Dim Date'[full_date]`, `'Fact LOS Predictions'[admission]`.
+- **Fixed decimal number (Currency):** `'Fact Claims'[reimbursed]`, `'Fact Claims'[deductible_paid]`, `'Dim Beneficiary'[annual_reimbursed]`, `'Provider Features'[total_reimbursed]`, `'Provider Features'[total_deductible]`, `'Provider Risk'[total_reimbursed]`, `'Provider Risk'[money_at_stake]`, `'Dim Beneficiary Clusters'[annual_reimb]`, `'Dim Beneficiary Clusters'[ip_reimb]`, `'Dim Beneficiary Clusters'[op_reimb]`.
+- **Whole number:** `claim_date_key`, `date_key`, `is_fraud`, `los_days`, `n_physicians`, `has_deductible`, `cluster`, `n_chronic`, `is_deceased`.
+- Keep `'Dim Provider'[is_fraud]` intact (integer `1`, `0`, `-1`) and create the DAX calculated column `Fraud Status` (`"Fraud"`, `"Legit"`, `"Unlabelled"`) per [DAX_measures.md](DAX_measures.md).
+
+---
+
+## 2. Star Schema Relationships (Model View)
+
+Configure single-direction filtering with zero many-to-many bridges and zero circular paths:
+
+| From (Many / Child) | To (One / Dimension) | Cardinality | Cross-Filter Direction |
 |---|---|---|---|
-| `Fact Claims[provider]` | `Dim Provider[provider]` | many → one | single |
-| `Fact Claims[bene_id]` | `Dim Beneficiary[bene_id]` | many → one | single |
-| `Fact Claims[claim_date_key]` | `Dim Date[date_key]` | many → one | single |
-| `Provider Features[provider]` | `Dim Provider[provider]` | one → one | single |
-| `Provider Risk[Provider]` | `Dim Provider[provider]` | one → one | single |
+| `'Fact Claims'[provider]` | `'Dim Provider'[provider]` | Many to one (`*:1`) | Single |
+| `'Fact Claims'[bene_id]` | `'Dim Beneficiary'[bene_id]` | Many to one (`*:1`) | Single |
+| `'Fact Claims'[claim_date_key]` | `'Dim Date'[date_key]` | Many to one (`*:1`) | Single |
+| `'Provider Features'[provider]` | `'Dim Provider'[provider]` | One to one (`1:1`) | Single (`Dim Provider` -> `Provider Features`) |
+| `'Provider Risk'[Provider]` | `'Dim Provider'[provider]` | Many to one (`*:1`) | Single |
+| `'Fact LOS Predictions'[Provider]` | `'Dim Provider'[provider]` | Many to one (`*:1`) | Single |
+| `'Fact LOS Predictions'[admission]` | `'Dim Date'[full_date]` | Many to one (`*:1`) | Single |
+| `'Dim Beneficiary Clusters'[BeneID]` | `'Dim Beneficiary'[bene_id]` | Many to one (`*:1`) | Single |
+| `'Dim Beneficiary Clusters'[cluster]` | `'Cluster Profiles'[cluster]` | Many to one (`*:1`) | Single |
 
-Rules that earn marks: **never** a many-to-many, **no** bidirectional except when
-you can justify it, and hide every key column from Report view.
+Model hygiene rules:
 
-## 3. The three report pages
+1. Hide foreign keys in **Report view** (`claim_date_key`, `bene_id`, `date_key`, and numeric `cluster` key when `profile` is shown).
+2. If you create the contiguous `Dim Date Full` DAX table from [DAX_measures.md](DAX_measures.md), mark it as a date table (`Table tools > Mark as date table`) and map `'Fact Claims'[claim_date_key]` -> `'Dim Date Full'[Date Key]` and `'Fact LOS Predictions'[admission]` -> `'Dim Date Full'[Date]`.
 
-### Page 1 — "Fraud Overview" (executive)
-| Visual | Fields |
+---
+
+## 3. What-If Decision Threshold Parameter
+
+1. Open **Modeling > New parameter > Numeric range**.
+2. Set Name = `Threshold`, Data type = **Decimal number**, Minimum = `0.00`, Maximum = `1.00`, Increment = `0.01`, Default = `0.85`.
+3. Enable **Add slicer to this page** on Page 2.
+4. Implement every measure and calculated column from [DAX_measures.md](DAX_measures.md).
+
+---
+
+## 4. Four Report Pages & Investigator Workflow
+
+### Page 1 — Fraud Overview (Executive Summary)
+
+| Visual | Fields & Configuration |
 |---|---|
-| 4 KPI cards | Total Reimbursed, Claims, Providers, Fraud Rate (%) |
-| Donut | Reimbursed by `Fraud Status` |
-| Bar chart | Top 10 providers by `Total Reimbursed`, coloured by `Fraud Status` |
-| Line chart | `Reimbursed` by `Dim Date[month]` |
-| Slicer | `Dim Provider[state]`, `Dim Date[year]` |
-| Text box | one-sentence insight: e.g. "flagged providers bill X% more per patient" |
+| 4 KPI Cards | `[Total Reimbursed]`, `[Total Claims]`, `[Providers]`, `[Fraud Rate %]` |
+| Donut Chart | Legend = `'Dim Provider'[Fraud Status]`, Values = `[Total Reimbursed]` |
+| Clustered Bar Chart | Top 10 `'Dim Provider'[provider]` by `[Total Reimbursed]`, Legend = `'Dim Provider'[Fraud Status]` |
+| Line Chart | X-axis = `'Dim Date'[year]` + `'Dim Date'[month_name]` (or `'Dim Date Full'[Year-Month]`), Y-axis = `[Total Reimbursed]` |
+| Slicers | `'Dim Provider'[state]`, `'Dim Date'[year]`, `'Fact Claims'[claim_type]` |
 
-### Page 2 — "Fraud Detection & What-if" (the ML page)
-| Visual | Fields |
+### Page 2 — ML Detection & What-If Triage
+
+| Visual | Fields & Configuration |
 |---|---|
-| **What-if parameter** `Threshold` (0 to 1, step 0.01) | built in *Modeling > New parameter* |
-| Card | `Flagged Providers` (count with score ≥ Threshold) |
-| Card | `Money Flagged` (sum of reimbursed for those providers) |
-| Card | `Recall At Threshold`, `Precision At Threshold` *(if you import the test predictions)* |
-| Scatter | x = `total_reimbursed`, y = `fraud_score`, legend = `Fraud Status` |
-| Table | provider, score, risk band, money at stake — sorted desc |
-| Slicer | `Risk Band` |
+| Slider Slicer | `Threshold` numeric-range parameter (`0.00`–`1.00`, default `0.85`) |
+| 6 KPI Cards | `[Flagged Providers]`, `[Money Flagged]`, `[Expected Risk Stake]`, `[Precision At Threshold (Test)]`, `[Recall At Threshold (Test)]`, `[F1 At Threshold (Test)]` |
+| Scatter Chart | X = `'Provider Risk'[total_reimbursed]`, Y = `'Provider Risk'[fraud_score]`, Legend = `'Dim Provider'[Fraud Status]`, Details = `'Provider Risk'[Provider]` |
+| Triage Worklist Table | `'Provider Risk'[Provider]`, `fraud_score`, `Risk Band`, `total_reimbursed`, `money_at_stake`, `max_los`, `reimb_per_beneficiary`, `split` (sorted descending by `money_at_stake`) |
+| Slicers | `'Provider Risk'[Risk Band]`, `'Provider Risk'[split]` |
 
-The slider is the demo money-shot: move it from 0.9 to 0.5 and say
-*"watch the flagged exposure go from X to Y million — that's the trade-off between
-investigator workload and recovered money."*
+**Investigator operational workflow:** Start at the validation-optimal threshold `0.85` (test Precision `0.642`, Recall `0.684`, F1 `0.662`, ROC-AUC `0.949`), filter `Risk Band = "1 - Critical"`, and sort the triage table by `money_at_stake` descending. Lowering the threshold expands recall at the expense of investigator false-positive workload; raising it concentrates limited audit capacity on the highest-probability billing anomalies.
 
-### Page 3 — "Hospital Stay & Capacity" (the regression page)
-| Visual | Fields |
+### Page 3 — Hospital Stay & Capacity Analysis
+
+| Visual | Fields & Configuration |
 |---|---|
-| Line/area | `Avg LOS` by month (actual) vs `Predicted LOS` |
-| Histogram | LOS buckets (`los_days` grouped 1-2, 3-5, 6-10, 11-20, 21+) |
-| Bar | `Avg LOS` by `diagnosis_group` (top 15) |
-| Card | MAE (from `reports/regression_metrics.json`: **3.21 days** on Medicare data) |
-| Card | Bed-days = SUM(los_days) |
-| Matrix | facility × month bed-days (if you use the Microsoft dataset) |
+| 4 KPI Cards | `[Bed Days]`, `[Avg LOS (days)]`, `[LOS MAE (days)]`, `[Reimbursement per Bed Day]` |
+| Dual-Line Chart | X = `'Fact LOS Predictions'[admission]` (Year-Month), Y = `[Actual LOS (days)]` and `[Predicted LOS (days)]` |
+| Column Histogram | `'Fact Claims'[los_days]` grouped into `01-02`, `03-05`, `06-10`, `11-20`, `21+` days by `[Inpatient Claims]` |
+| Horizontal Bar Chart | Top 15 `'Fact Claims'[diagnosis_group]` by `[Avg LOS (days)]` |
 
-### Page 4 (optional) — "Patient Risk Profiles" (the clustering page)
-Scatter of `n_chronic` vs `annual_reimbursed` coloured by `cluster`, plus a table of
-the 3 profiles with their size and mean spend (numbers in `reports/clustering_metrics.json`).
+### Page 4 — Patient Risk Profiles (Unsupervised Stratification)
 
-## 4. Threshold parameter, step by step
+| Visual | Fields & Configuration |
+|---|---|
+| 4 KPI Cards | `[Profiled Patients]`, `[High-Risk Patients]`, `[High-Risk Share %]`, `[Cohort Annual Inpatient Spend]` |
+| Scatter Chart | X = `'Dim Beneficiary Clusters'[n_chronic]`, Y = `'Dim Beneficiary Clusters'[annual_reimb]`, Legend = `'Cluster Profiles'[profile]` |
+| Cohort Profile Matrix | Rows = `'Cluster Profiles'[profile]`, Values = `n_patients`, `mean_age`, `mean_n_chronic`, `mean_ip_reimb`, `mean_op_reimb`, `pct_deceased`, `pct_renal` |
+| Bar Chart | Chronic condition prevalence (`pct_Diabetes`, `pct_IschemicHeart`, `pct_Heartfailure`, `pct_KidneyDisease`, `pct_Alzheimer`) by `'Cluster Profiles'[profile]` |
 
-1. `Modeling` ribbon → **New parameter** → **Numeric range**.
-2. Name `Threshold`, Data type *Decimal*, Minimum 0, Maximum 1, Increment 0.01, Default 0.50.
-3. Tick **Add slicer to this page** → a slider appears.
-4. Add the measures from `DAX_measures.md` (`Money Flagged`, `Flagged Providers`, …).
+---
 
-## 5. Theme and polish (cheap marks)
+## 5. Theme & Accessibility Checklist
 
-- `View > Themes > Browse` → import `powerbi/theme_healthfraud.json` (included).
-- Turn off gridlines and axis titles you don't need; no 3-D, no pie with >4 slices.
-- Every page: a title, a one-line insight, and a data-refresh date in the footer.
-- Accessibility: for each visual set `Format > General > Alt text`; check the
-  Reading order with `View > Accessibility`. Contrast on text ≥ 4.5:1.
-
-## 6. Deliverables to hand in
-
-1. `HealthFraud.pbix`
-2. `HealthFraud.pdf` (`File > Export > Export to PDF`) — required if the grader has no Power BI
-3. 8-10 screenshots of the pages (used in the written report)
-4. The `data/gold/` CSVs + `ml/` scripts, so the work is reproducible
+1. Import **`powerbi/theme_healthfraud.json`** via **View > Themes > Browse for themes** (clinical teal `#0F766E` primary, risk red `#E11D48` alert, Segoe UI hierarchy, crisp `#FFFFFF` card backgrounds on `#F8FAFC` canvas).
+2. Disable unnecessary gridlines and redundant axis titles; avoid 3-D effects and keep donut/pie legends at or below 3 categories.
+3. Add **Format > General > Alt text** to every visual and verify keyboard tab sequence under **View > Accessibility > Selection & Tab order**.
+4. Export **`HealthFraud.pbix`** and **`HealthFraud.pdf`** (**File > Export > Export to PDF**) for cross-platform archival and clinical review.

@@ -1,21 +1,3 @@
-# ---------------------------------------------------------------------------
-# Healthcare Provider Fraud :: Hadoop + Hive stack (single VM, 2 DataNodes)
-#
-#   namenode            HDFS master          UI http://localhost:9870
-#   datanode1/2         HDFS workers         (2 replicas -> real fault tolerance)
-#   resourcemanager     YARN master          UI http://localhost:8088
-#   nodemanager         YARN worker
-#   hive-metastore      Hive catalog (Postgres)
-#   hiveserver2         SQL endpoint         jdbc:hive2://localhost:10000
-#
-# Start:   docker compose up -d
-# Stop:    docker compose down          (keeps data)
-# Reset:   docker compose down -v       (deletes HDFS + metastore volumes)
-#
-# NOTE: port 9000 (NameNode RPC) is NOT published to the host on purpose:
-# a local service on this machine already listens on 127.0.0.1:9000, and
-# every HDFS client you need runs *inside* the Docker network.
-# ---------------------------------------------------------------------------
 name: healthfraud
 
 services:
@@ -24,10 +6,10 @@ services:
     container_name: namenode
     restart: unless-stopped
     ports:
-      - "9870:9870"   # NameNode web UI
+      - "9870:9870"
     volumes:
       - namenode:/hadoop/dfs/name
-      - ../data/raw:/data/raw:ro   # raw Kaggle CSVs, read-only
+      - ../data/raw:/data/raw:ro
     environment:
       - CLUSTER_NAME=healthfraud
     env_file:
@@ -60,11 +42,25 @@ services:
     container_name: resourcemanager
     restart: unless-stopped
     ports:
-      - "8088:8088"   # YARN web UI
+      - "8088:8088"
     environment:
       - SERVICE_PRECONDITION=namenode:9870 datanode1:9864 datanode2:9864
     env_file:
       - ./hadoop.env
+    depends_on:
+      namenode:
+        condition: service_healthy
+      datanode1:
+        condition: service_healthy
+      datanode2:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-c", "until curl -fsS 'http://namenode:9870/jmx?qry=Hadoop:service=NameNode,name=NameNodeInfo' 2>/dev/null | grep -q '\"Safemode\" *: *\"\"'; do sleep 2; done; exec /entrypoint.sh /run.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8088/ >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 60s
 
   nodemanager:
     image: bde2020/hadoop-nodemanager:2.0.0-hadoop3.2.1-java8
@@ -80,7 +76,7 @@ services:
     container_name: historyserver
     restart: unless-stopped
     ports:
-      - "19888:19888"
+      - "19888:8188"
     volumes:
       - historyserver:/hadoop/yarn/timeline
     environment:
@@ -88,7 +84,6 @@ services:
     env_file:
       - ./hadoop.env
 
-  # ---------------- Hive layer ----------------
   hive-metastore-postgresql:
     image: bde2020/hive-metastore-postgresql:2.3.0
     container_name: hive-metastore-postgresql
@@ -112,7 +107,13 @@ services:
       - ./hadoop.env
       - ./hive.env
     depends_on:
-      - hive-metastore-postgresql
+      hive-metastore-postgresql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9083"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
 
   hiveserver2:
     image: bde2020/hive:2.3.2-postgresql-metastore
@@ -120,17 +121,23 @@ services:
     restart: unless-stopped
     command: /opt/hive/bin/hive --service hiveserver2
     ports:
-      - "10000:10000"   # HiveServer2 JDBC
+      - "10000:10000"
     volumes:
       - ../sql:/sql:ro
-      - ../data/gold:/data/gold           # gold CSV/Parquet export target
+      - ../data/gold:/data/gold
     environment:
       - SERVICE_PRECONDITION=hive-metastore:9083
     env_file:
       - ./hadoop.env
       - ./hive.env
     depends_on:
-      - hive-metastore
+      hive-metastore:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 10000"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
 
 volumes:
   namenode:

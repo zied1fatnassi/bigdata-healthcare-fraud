@@ -4,14 +4,14 @@
     "mean_los": 6.67,
     "max_los": 36,
     "validation": {
-      "mae_days": 3.139,
-      "rmse_days": 4.879,
-      "r2": 0.2414
+      "mae_days": 3.133,
+      "rmse_days": 4.873,
+      "r2": 0.2432
     },
     "test": {
-      "mae_days": 3.214,
-      "rmse_days": 5.005,
-      "r2": 0.225
+      "mae_days": 3.212,
+      "rmse_days": 4.999,
+      "r2": 0.2269
     }
   },
   "microsoft_los": {
@@ -19,14 +19,14 @@
     "mean_los": 4.0,
     "max_los": 17,
     "validation": {
-      "mae_days": 0.398,
-      "rmse_days": 0.649,
-      "r2": 0.9247
+      "mae_days": 0.407,
+      "rmse_days": 0.659,
+      "r2": 0.9224
     },
     "test": {
-      "mae_days": 0.415,
-      "rmse_days": 0.679,
-      "r2": 0.9162
+      "mae_days": 0.421,
+      "rmse_days": 0.685,
+      "r2": 0.9147
     }
   }
 }

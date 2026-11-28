@@ -1,23 +1,5 @@
--- ===========================================================================
--- 01_bronze_tables.hql
--- EXTERNAL tables over the raw CSV files already uploaded to HDFS.
---
--- Why "EXTERNAL"? Because the data stays where HDFS put it: DROP TABLE only
--- removes the metadata, never the files. That is the correct pattern for a
--- raw landing zone you must be able to reprocess.
---
--- Why OpenCSVSerde? Because these Kaggle CSVs quote text fields
--- ("CLM46614") and the default LazySimpleSerDe would keep the quotes in the
--- values. OpenCSVSerde strips them for you.
---
--- Every column name below is copied from the real file header, nothing invented.
--- ===========================================================================
-
 USE bronze;
 
--- ---------------------------------------------------------------------------
--- 1. Provider labels (the supervised target lives here)
--- ---------------------------------------------------------------------------
 DROP TABLE IF EXISTS train_labels;
 CREATE EXTERNAL TABLE train_labels (
   provider        STRING,
@@ -37,9 +19,6 @@ STORED AS TEXTFILE
 LOCATION 'hdfs://namenode:9000/data/bronze/test_labels'
 TBLPROPERTIES ("skip.header.line.count"="1");
 
--- ---------------------------------------------------------------------------
--- 2. Beneficiary dimension (one row per patient)
--- ---------------------------------------------------------------------------
 DROP TABLE IF EXISTS train_beneficiary;
 CREATE EXTERNAL TABLE train_beneficiary (
   beneid STRING, dob STRING, dod STRING, gender STRING, race STRING,
@@ -63,10 +42,8 @@ TBLPROPERTIES ("skip.header.line.count"="1");
 DROP TABLE IF EXISTS test_beneficiary;
 CREATE EXTERNAL TABLE test_beneficiary LIKE train_beneficiary
 LOCATION 'hdfs://namenode:9000/data/bronze/test_beneficiary';
+ALTER TABLE test_beneficiary SET TBLPROPERTIES ("skip.header.line.count"="1");
 
--- ---------------------------------------------------------------------------
--- 3. Inpatient claims (hospital stays -> also the source of length of stay)
--- ---------------------------------------------------------------------------
 DROP TABLE IF EXISTS train_inpatient;
 CREATE EXTERNAL TABLE train_inpatient (
   beneid STRING, claimid STRING, claimstartdt STRING, claimenddt STRING,
@@ -90,10 +67,8 @@ TBLPROPERTIES ("skip.header.line.count"="1");
 DROP TABLE IF EXISTS test_inpatient;
 CREATE EXTERNAL TABLE test_inpatient LIKE train_inpatient
 LOCATION 'hdfs://namenode:9000/data/bronze/test_inpatient';
+ALTER TABLE test_inpatient SET TBLPROPERTIES ("skip.header.line.count"="1");
 
--- ---------------------------------------------------------------------------
--- 4. Outpatient claims (clinic visits, no admission/discharge dates)
--- ---------------------------------------------------------------------------
 DROP TABLE IF EXISTS train_outpatient;
 CREATE EXTERNAL TABLE train_outpatient (
   beneid STRING, claimid STRING, claimstartdt STRING, claimenddt STRING,
@@ -116,10 +91,8 @@ TBLPROPERTIES ("skip.header.line.count"="1");
 DROP TABLE IF EXISTS test_outpatient;
 CREATE EXTERNAL TABLE test_outpatient LIKE train_outpatient
 LOCATION 'hdfs://namenode:9000/data/bronze/test_outpatient';
+ALTER TABLE test_outpatient SET TBLPROPERTIES ("skip.header.line.count"="1");
 
--- ---------------------------------------------------------------------------
--- 5. Length of stay (Microsoft, second dataset used for the regression model)
--- ---------------------------------------------------------------------------
 DROP TABLE IF EXISTS length_of_stay;
 CREATE EXTERNAL TABLE length_of_stay (
   eid STRING, vdate STRING, rcount STRING, gender STRING,
@@ -137,15 +110,6 @@ STORED AS TEXTFILE
 LOCATION 'hdfs://namenode:9000/data/bronze/length_of_stay'
 TBLPROPERTIES ("skip.header.line.count"="1");
 
--- ---------------------------------------------------------------------------
--- Sanity check: row counts must match the real line counts of the CSVs.
---   train_labels        5 410
---   train_beneficiary 138 556
---   train_inpatient    40 474
---   train_outpatient  517 737
---   test_labels         1 353
---   length_of_stay    100 000
--- ---------------------------------------------------------------------------
 SELECT 'train_labels' AS t, COUNT(*) AS n FROM train_labels
 UNION ALL SELECT 'test_labels', COUNT(*) FROM test_labels
 UNION ALL SELECT 'train_beneficiary', COUNT(*) FROM train_beneficiary

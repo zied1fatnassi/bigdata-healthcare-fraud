@@ -1,4 +1,3 @@
-/* Print stylesheet for GUIDE.pdf (WeasyPrint) — A4, readable, tables that fit */
 @page {
   size: A4;
   margin: 18mm 15mm 18mm 15mm;
@@ -9,7 +8,7 @@
     color: #64748b;
   }
   @top-right {
-    content: "Projet Big Data — Healthcare Fraud & Hospital Stay BI";
+    content: "Healthcare Provider Fraud & Hospital Stay BI";
     font-family: "DejaVu Sans", sans-serif;
     font-size: 7.5pt;
     color: #94a3b8;
@@ -25,7 +24,6 @@ body {
   hyphens: none;
 }
 
-/* pandoc title block ------------------------------------------------ */
 #title-block-header {
   page-break-after: always;
   padding-top: 55mm;
@@ -59,7 +57,6 @@ body {
   margin: 0;
 }
 
-/* table of contents ------------------------------------------------- */
 nav#TOC {
   page-break-after: always;
   font-size: 9pt;
@@ -69,7 +66,7 @@ nav#TOC li { margin: 2.5pt 0; }
 nav#TOC a { color: #0f172a; }
 nav#TOC > ul > li > a { font-weight: 600; color: #0f766e; }
 nav#TOC::before {
-  content: "Sommaire";
+  content: "Table of Contents";
   display: block;
   font-size: 16pt;
   font-weight: 700;
@@ -109,7 +106,6 @@ p, li { orphans: 2; widows: 2; }
 
 a { color: #0f766e; text-decoration: none; }
 
-/* tables ------------------------------------------------------------- */
 table {
   width: 100%;
   border-collapse: collapse;
@@ -134,7 +130,6 @@ td {
 }
 tbody tr:nth-child(even) { background: #f1f5f9; }
 
-/* code --------------------------------------------------------------- */
 code {
   font-family: "DejaVu Sans Mono", monospace;
   font-size: 8pt;
@@ -156,7 +151,7 @@ pre {
   page-break-inside: avoid;
   margin: 8pt 0 10pt 0;
 }
-pre code { background: transparent; color: #e2e8f0; font-size: 7.6pt; padding: 0; }
+pre code { background: transparent; color: #e2e8f0; font-size: 7.6pt; padding: 0; tab-size: 2; }
 
 blockquote {
   margin: 8pt 0;
@@ -169,6 +164,3 @@ blockquote {
 blockquote p { margin: 0; }
 
 hr { border: none; border-top: 0.6pt solid #cbd5e1; margin: 14pt 0; }
-
-/* the ASCII architecture diagram must never wrap */
-pre code { tab-size: 2; }
